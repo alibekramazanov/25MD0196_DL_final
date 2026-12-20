@@ -8,6 +8,7 @@ Only free licences (CC0, CC BY, CC BY-SA, public domain) are kept.
 """
 import csv
 import os
+import random
 import sys
 import time
 import zlib
@@ -26,9 +27,10 @@ BRANDS = {
                 "Chang'an CS75", "Chang'an CS75 Plus", "Chang'an CS85", "Chang'an CS95",
                 "Chang'an UNI-K", "Chang'an UNI-V", "Chang'an UNI-T",
                 "Chang'an Eado", "Chang'an Alsvin"],
-    "lexus": ["Lexus RX", "Lexus LX", "Lexus ES", "Lexus GX", "Lexus NX"],
+    "lexus": ["Lexus RX", "Lexus ES", "Lexus GX", "Lexus NX", "Lexus LX",
+              "Lexus LX (J200)", "Lexus LX (J310)"],  # LX photos sit one level deeper
 }
-MAX_PER_BRAND = 400
+MAX_PER_BRAND = 300
 API = "https://commons.wikimedia.org/w/api.php"
 HEADERS = {"User-Agent": "KBTU-DSSC5113-student-project/1.0 (github.com/alibekramazanov)"}
 FREE = ("cc0", "cc by", "cc-by", "public domain", "pd")
@@ -41,7 +43,7 @@ def get(url, params=None):
         r = requests.get(url, params=params, headers=HEADERS, timeout=30)
         if r.status_code != 429:
             r.raise_for_status()
-            time.sleep(0.5)  # be polite to the server
+            time.sleep(1)  # be polite to the server
             return r
         wait = 10 * (attempt + 1)
         print(f"  server says too many requests, waiting {wait} s")
@@ -66,16 +68,14 @@ def category_members(category, kind):
         cont = data["continue"]
 
 
-def files_of_model(category, depth=2):
-    """Files in the model category and its subcategories (generations, versions),
-    going down `depth` levels: Lexus LX -> Lexus LX (J200) -> Lexus LX 570 (URJ200)."""
+def files_of_model(category):
+    """Files in the model category and in its direct subcategories (generations)."""
     files = category_members(category, "file")
-    if depth > 0:
-        for sub in category_members(category, "subcat"):
-            name = sub.removeprefix("Category:")
-            if "interior" in name.lower() or "engine" in name.lower():
-                continue  # we want outside views of the car only
-            files += files_of_model(name, depth - 1)
+    for sub in category_members(category, "subcat"):
+        name = sub.removeprefix("Category:")
+        if "interior" in name.lower() or "engine" in name.lower():
+            continue  # we want outside views of the car only
+        files += category_members(name, "file")
     return [f for f in files if f.lower().endswith((".jpg", ".jpeg"))]
 
 
@@ -94,6 +94,7 @@ def download():
     for brand, categories in BRANDS.items():
         os.makedirs(f"{OUT}/{brand}", exist_ok=True)
         files = sorted({f for cat in categories for f in files_of_model(cat)})
+        random.Random(0).shuffle(files)  # random (but reproducible) choice, not alphabetical
         kept = 0
         for i in range(0, len(files), 50):  # the API accepts 50 titles per request
             data = api({"action": "query", "prop": "imageinfo",
