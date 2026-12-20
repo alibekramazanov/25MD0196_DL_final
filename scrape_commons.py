@@ -19,7 +19,8 @@ BRANDS = {
     "hyundai": ["Hyundai Accent", "Hyundai Elantra", "Hyundai Tucson",
                 "Hyundai Santa Fe", "Hyundai Sonata", "Hyundai Creta"],
     "toyota": ["Toyota Camry", "Toyota Corolla", "Toyota RAV4",
-               "Toyota Land Cruiser Prado", "Toyota Land Cruiser"],
+               "Toyota Land Cruiser Prado", "Toyota Land Cruiser (J200)",
+               "Toyota Land Cruiser (J300)"],  # modern Land Cruisers only
     "kia": ["Kia Rio", "Kia Sportage", "Kia K5", "Kia Optima",
             "Kia Sorento", "Kia Cerato", "Kia Seltos"],
     # on Commons the brand is written "Chang'an"
@@ -89,40 +90,56 @@ def count():
         print(f"{brand:10s} total {total}\n")
 
 
-def download():
+def download(only_brand=None):
+    """python scrape_commons.py download        -> all brands
+    python scrape_commons.py download toyota -> only this brand, other rows are kept"""
+    old = []
+    if only_brand and os.path.exists(f"{OUT}/metadata.csv"):
+        with open(f"{OUT}/metadata.csv") as f:
+            old = [r for r in csv.reader(f)][1:]
+        old = [r for r in old if r[1] != only_brand]  # keep rows of the other brands
     rows, seen = [], set()
     for brand, categories in BRANDS.items():
+        if only_brand and brand != only_brand:
+            continue
         os.makedirs(f"{OUT}/{brand}", exist_ok=True)
-        files = sorted({f for cat in categories for f in files_of_model(cat)})
-        random.Random(0).shuffle(files)  # random (but reproducible) choice, not alphabetical
-        kept = 0
-        for i in range(0, len(files), 50):  # the API accepts 50 titles per request
-            data = api({"action": "query", "prop": "imageinfo",
-                        "titles": "|".join(files[i:i + 50]), "iiurlwidth": "512",
-                        "iiprop": "url|user|timestamp|extmetadata|sha1"})
-            for page in data["query"]["pages"]:
-                if kept >= MAX_PER_BRAND or "imageinfo" not in page:
-                    continue
-                info = page["imageinfo"][0]
-                licence = info["extmetadata"].get("LicenseShortName", {}).get("value", "")
-                if info["sha1"] in seen or not licence.lower().startswith(FREE):
-                    continue  # exact duplicate or not a free licence
-                seen.add(info["sha1"])
-                path = f"{OUT}/{brand}/{info['sha1'][:16]}.jpg"
-                with open(path, "wb") as f:
-                    f.write(get(info["thumburl"]).content)
-                # same uploader on the same day ~ same car -> keep them in one split
-                group = info["user"] + "_" + info["timestamp"][:10]
-                split = "val" if zlib.crc32(group.encode()) % 5 == 0 else "train"
-                rows.append([path, brand, split, group, page["title"],
-                             info["descriptionurl"], licence])
-                kept += 1
-        print(brand, kept, "images")
+        quota = MAX_PER_BRAND // len(categories)  # the same number from every model
+        for cat in categories:
+            print("  model", cat)
+            files = sorted(set(files_of_model(cat)))
+            random.Random(0).shuffle(files)  # random (but reproducible) choice
+            kept = 0
+            for i in range(0, len(files), 50):  # the API accepts 50 titles per request
+                if kept >= quota:
+                    break  # enough images of this model
+                data = api({"action": "query", "prop": "imageinfo",
+                            "titles": "|".join(files[i:i + 50]), "iiurlwidth": "512",
+                            "iiprop": "url|user|timestamp|extmetadata|sha1"})
+                for page in data["query"]["pages"]:
+                    if kept >= quota or "imageinfo" not in page:
+                        continue
+                    info = page["imageinfo"][0]
+                    licence = info["extmetadata"].get("LicenseShortName", {}).get("value", "")
+                    if info["sha1"] in seen or not licence.lower().startswith(FREE):
+                        continue  # exact duplicate or not a free licence
+                    seen.add(info["sha1"])
+                    path = f"{OUT}/{brand}/{info['sha1'][:16]}.jpg"
+                    if not os.path.exists(path):  # after a restart, skip what is already there
+                        with open(path, "wb") as f:
+                            f.write(get(info["thumburl"]).content)
+                    # same uploader on the same day ~ same car -> keep them in one split
+                    group = info["user"] + "_" + info["timestamp"][:10]
+                    split = "val" if zlib.crc32(group.encode()) % 5 == 0 else "train"
+                    rows.append([path, brand, split, group, page["title"],
+                                 info["descriptionurl"], licence])
+                    kept += 1
+            print("   ", kept, "images")
     with open(f"{OUT}/metadata.csv", "w", newline="") as f:
         writer = csv.writer(f)
         writer.writerow(["path", "brand", "split", "group", "title", "source_url", "licence"])
-        writer.writerows(rows)
+        writer.writerows(old + rows)
 
 
 if __name__ == "__main__":
-    {"count": count, "download": download}[sys.argv[1]]()
+    command = {"count": count, "download": download}[sys.argv[1]]
+    command(*sys.argv[2:])  # optional brand, e.g. download toyota

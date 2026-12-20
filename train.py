@@ -52,7 +52,8 @@ class Images(Dataset):
 def web_split(split):
     """Paths and label ids of the web images in 'train' or 'val'."""
     with open("data/web/metadata.csv") as f:
-        rows = [r for r in csv.DictReader(f) if r["split"] == split]
+        rows = [r for r in csv.DictReader(f) if r["split"] == split
+                and os.path.exists(r["path"])]  # files deleted by hand during cleaning are skipped
     return [r["path"] for r in rows], [CLASSES.index(r["brand"]) for r in rows]
 
 
