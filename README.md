@@ -75,6 +75,16 @@ photos taken in Almaty parking lots, and can it tell when it is unsure?
   (`scrape_commons.py`), only free licences (CC0, CC BY, CC BY-SA, public domain).
   Every image's source URL, title and licence are in `metadata.csv`. The images themselves are
   not in the repository; `python scrape_commons.py download` recreates them.
+* Kaggle dataset with the exact images used: https://www.kaggle.com/datasets/alibekramazanov/car-brands-web
+* Up to 300 images per brand were downloaded (1500 in total). For Toyota, the same number of images
+  was taken from every model (50 x 6 models), because in the first download the huge
+  "Toyota Land Cruiser" category (mostly old and military vehicles) dominated; the other four brands
+  were sampled at random from all their models together (earlier version of `scrape_commons.py`).
+* **Manual cleaning** (same rule for every brand): removed photos that are not an outside view of
+  the car body (interior, engine bay, close-ups of parts or badges, scale models and toys, drawings,
+  brochures), plus military, rally and heavily modified vehicles. Older generations of a model were
+  **kept**. 310 of 1500 images removed (2% for Changan, 22-26% for the other brands);
+  `train.py` skips files listed in `metadata.csv` that were deleted. Result: **936 train / 254 val**.
 * Exact duplicates removed by SHA-1. Near-duplicates: photos by the same uploader on the same day
   (usually the same car) form one `group`, and a whole group goes either to `train` or to `val`
   (`val` = groups whose CRC32 hash mod 5 is 0, ~20%).
@@ -90,8 +100,11 @@ photos taken in Almaty parking lots, and can it tell when it is unsure?
 
 ## How to reproduce
 
+Trained on Kaggle (Tesla T4), notebook `kaggle_run.ipynb`. Locally (Python 3.11):
+
 ```
-pip install -r requirements.txt
+uv venv --python 3.11 .venv && source .venv/bin/activate
+uv pip install -r requirements.txt
 python scrape_commons.py download
 python train.py scratch 0      # and seeds 1, 2
 python train.py resnet18 0     # and seeds 1, 2
@@ -107,8 +120,58 @@ python predict.py demo my_photo.jpg
 
 ## Results
 
-TODO after training.
+Main metric: macro-F1 (mean of per-class F1, every brand counts equally). 3 seeds per model,
+mean ± std. Validation = web photos (in-distribution), test = my phone photos.
+
+| model | val macro-F1 | phone macro-F1 |
+|---|---|---|
+| small CNN from scratch | 0.295 ± 0.026 | 0.175 ± 0.021 |
+| ResNet-18, ImageNet-pretrained, fine-tuned | 0.689 ± 0.035 | 0.393 ± 0.032 |
+
+* **Main comparison** (paired bootstrap over the same phone photos, whole cars resampled, 2000 iterations,
+  macro-F1 averaged over 3 seeds): ResNet-18 − scratch = **+0.218, 95% CI [+0.156, +0.278]**.
+* **Domain drop** of ResNet-18 (val − phone, val groups and phone cars resampled independently):
+  **0.296, 95% CI [0.221, 0.372]**.
+* **Calibration** (ResNet-18, mean of 3 seeds; temperature fitted on validation only, T ≈ 1.86–2.10):
+  ECE (expected calibration error) on val 0.153 → 0.065, on phone photos 0.330 → 0.165.
+* **Selective prediction** (seed 0): threshold 0.904 chosen on validation so that accuracy on accepted
+  web photos ≥ 0.95. On phone photos it accepts only **9%** of photos, with accuracy 0.90 on them
+  (0.40 without abstaining).
+* **Phone accuracy by condition** (ResNet-18, mean of 3 seeds): badge visible 0.45 vs not visible 0.27;
+  front 0.52, front34 0.50, rear34 0.33, rear 0.32, side 0.26; indoor 0.46, day 0.41, night 0.37.
+
+### Hypotheses
+
+1. ResNet-18 beats the scratch CNN on phone photos: **supported** (CI above 0).
+2. Domain drop > 0: **supported**, and large (≈0.3 macro-F1).
+3. Badge not visible is harder: **supported** (0.27 vs 0.45 accuracy).
+4. Temperature scaling helps less on phone photos: **not supported as written** (negative result).
+   In absolute terms ECE fell more on phone photos (−0.165) than on validation (−0.088), but after
+   scaling the phone ECE is still 2.5× the validation ECE: one global temperature fixes general
+   over-confidence, not confident mistakes caused by the shift.
+
+### Failure analysis
+
+135 of 225 phone photos are wrong (ResNet-18, seed 0). 29 of them were labelled by cause by hand
+(`results/errors.csv`, `results/failure_gallery_by_cause.jpg`, made by `gallery.py`):
+
+| cause | errors | meaning |
+|---|---|---|
+| look-alike | 11 | brands of one group or similar design: Hyundai↔Kia, Toyota↔Lexus |
+| angle | 7 | side or rear view, only part of the car |
+| background | 6 | many other cars or a busy background |
+| generation | 3 | good photo, but this generation is rare in the web data (2018+ Camry → Changan) |
+| light | 2 | dark, glare |
+
+The model over-predicts `lexus` (11 of 29 labelled errors).
 
 ## Trained weights
 
-TODO link.
+https://www.kaggle.com/datasets/alibekramazanov/car-brands-weights — unzip into the repository root
+(it creates `runs/<model>_seed<k>/model.pt`).
+
+## AI use
+
+Code, README and report drafts were written with the help of Claude (Anthropic). I collected and
+labelled the test set myself, ran all experiments, checked every number against the saved predictions
+and can explain every line.

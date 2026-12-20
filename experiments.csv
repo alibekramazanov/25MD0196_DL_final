@@ -1,0 +1,7 @@
+model,seed,epochs,lr,n_train,n_val,val_acc,val_macro_f1,train_minutes,device,torch,command
+scratch,0,20,0.001,936,254,0.3740,0.2995,2.4,Tesla T4,2.11.0+cu130,python train.py scratch 0
+scratch,1,20,0.001,936,254,0.3583,0.3189,2.4,Tesla T4,2.11.0+cu130,python train.py scratch 1
+scratch,2,20,0.001,936,254,0.3898,0.2678,2.4,Tesla T4,2.11.0+cu130,python train.py scratch 2
+resnet18,0,10,0.0003,936,254,0.7559,0.7263,1.2,Tesla T4,2.11.0+cu130,python train.py resnet18 0
+resnet18,1,10,0.0003,936,254,0.6929,0.6835,1.2,Tesla T4,2.11.0+cu130,python train.py resnet18 1
+resnet18,2,10,0.0003,936,254,0.6811,0.6576,1.2,Tesla T4,2.11.0+cu130,python train.py resnet18 2
